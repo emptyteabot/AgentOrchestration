@@ -7,16 +7,50 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
+from .auth import AuthService, default_auth_service
+
 logger = logging.getLogger(__name__)
 
 
 class AuthMiddleware(BaseHTTPMiddleware):
+    def __init__(self, app, auth_service: AuthService = None):
+        super().__init__(app)
+        self.auth_service = auth_service or default_auth_service()
+
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
         if request.url.path.startswith("/api/v2") and request.url.path != "/api/v2/auth/token":
-            token = request.headers.get("Authorization", "")
-            if not token.startswith("Bearer "):
+            if self._is_task_monitor_request(request):
+                token = self._extract_token(request)
+                if not token:
+                    return Response(status_code=401, content="Unauthorized")
+
+                principal = self.auth_service.authenticate(token)
+                if principal is None:
+                    return Response(status_code=401, content="Unauthorized")
+
+                required_scope = "tasks:monitor"
+                required_roles = {"workspace:operator", "workspace:admin"}
+
+                if not self.auth_service.authorize(principal, required_scope, required_roles):
+                    return Response(status_code=403, content="Forbidden")
+
+                request.state.principal = principal
+            elif not request.headers.get("Authorization", "").startswith("Bearer "):
                 return Response(status_code=401, content="Unauthorized")
         return await call_next(request)
+
+    def _extract_token(self, request: Request) -> str:
+        authorization = request.headers.get("Authorization", "")
+        if authorization.startswith("Bearer "):
+            return authorization.removeprefix("Bearer ").strip()
+        api_key = request.headers.get("X-API-Key", "")
+        if api_key:
+            return api_key.strip()
+        return request.cookies.get("ao_session", "").strip()
+
+    def _is_task_monitor_request(self, request: Request) -> bool:
+        path = request.url.path.rstrip("/")
+        return path.startswith("/api/v2/tasks/") and path.endswith("/monitor")
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):

@@ -1,6 +1,6 @@
 """API route definitions."""
 
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Request
 from typing import List, Dict, Optional
 
 from src.agent import AgentRegistry, AgentStatus
@@ -53,6 +53,22 @@ async def stop_agent(agent_id: str):
 @router.get("/agents/count")
 async def agent_count():
     return {"count": registry.count()}
+
+
+@router.get("/tasks/{task_id}/monitor")
+async def monitor_task(task_id: str, request: Request, wait_seconds: int = 0):
+    principal = getattr(request.state, "principal", None)
+    return {
+        "data": {
+            "task_id": task_id,
+            "status": "running",
+            "wait_seconds": wait_seconds,
+        },
+        "meta": {
+            "subject": principal.subject if principal else None,
+            "workspace_id": principal.workspace_id if principal else None,
+        },
+    }
 
 # 2019-03-18T11:10:18 update
 
